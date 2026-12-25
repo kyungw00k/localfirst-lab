@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fill & Sign PDF Locally — No Upload, No Subscription</title>
+<meta name="description" content="Fill and sign PDF forms entirely in your browser. No upload, no account, no subscription trap. Works with AcroForm and flat/scanned forms.">
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="vendor/pdf.min.js"></script>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a1d21;--muted:#6b7280;--line:#e5e7eb;--accent:#2563eb;--ok:#15803d}
+  *{box-sizing:border-box} body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  header{background:var(--card);border-bottom:1px solid var(--line);padding:14px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  header h1{font-size:18px;margin:0}
+  .badge{background:#dcfce7;color:var(--ok);border:1px solid #86efac;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600}
+  .sub{color:var(--muted);font-size:13px;width:100%}
+  main{display:flex;gap:16px;padding:16px;align-items:flex-start;max-width:1400px;margin:0 auto}
+  #viewer{flex:1;min-width:0}
+  #drop{border:2px dashed #cbd5e1;border-radius:12px;background:var(--card);padding:48px 20px;text-align:center;color:var(--muted)}
+  #drop.over{border-color:var(--accent);background:#eff6ff}
+  button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:14px;cursor:pointer}
+  button.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+  button.on{outline:2px solid var(--accent);outline-offset:1px}
+  .page{position:relative;margin:0 auto 16px;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.15);width:fit-content}
+  .page canvas{display:block}
+  .anno{position:absolute;border:1px dashed var(--accent);background:rgba(37,99,235,.06);padding:1px 3px;font-size:15px;min-width:60px;outline:none;white-space:nowrap}
+  .anno .del{position:absolute;top:-18px;right:-6px;background:#dc2626;color:#fff;border-radius:50%;width:16px;height:16px;font-size:11px;line-height:16px;text-align:center;cursor:pointer;display:none}
+  .anno:hover .del{display:block}
+  .sigimg{position:absolute;border:1px dashed #9333ea;cursor:pointer}
+  aside{width:340px;flex:none;display:flex;flex-direction:column;gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .card h2{font-size:15px;margin:0 0 10px}
+  .field{margin-bottom:12px}.field label{display:block;font-size:13px;color:var(--muted);margin-bottom:4px;word-break:break-all}
+  .field input[type=text],.field select{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font-size:14px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  #sigpad{border:1px solid var(--line);border-radius:8px;width:100%;height:130px;touch-action:none;background:#fff}
+  #log{font-size:12px;color:var(--muted);white-space:pre-wrap;max-height:160px;overflow:auto}
+  .hint{font-size:12px;color:var(--muted);line-height:1.5}
+  @media(max-width:900px){main{flex-direction:column}aside{width:100%}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Fill & Sign PDF — 100% Local</h1>
+  <span class="badge">🔒 100% local — 0 bytes uploaded</span>
+  <div class="sub">Your file never leaves this browser. Check the Network tab: no document is ever sent. (Even the libraries are served from this site — no third-party requests.)</div>
+</header>
+<main>
+  <section id="viewer">
+    <div id="drop">
+      <p style="font-size:16px">Drop your PDF here</p>
+      <p class="hint">Form fields are detected automatically. For scanned or flat forms, click anywhere on the page to add text.</p>
+      <div class="row" style="justify-content:center">
+        <button id="pick">Choose file</button>
+        <button id="sample" class="ghost">Try the sample form</button>
+      </div>
+      <input type="file" id="file" accept="application/pdf" hidden>
+    </div>
+    <div id="pages"></div>
+  </section>
+  <aside>
+    <div class="card">
+      <h2>Tools</h2>
+      <div class="row">
+        <button id="mode-text" class="ghost">✏️ Click to add text</button>
+        <button id="mode-sig" class="ghost">✍️ Click to place signature</button>
+      </div>
+      <p class="hint">Turn on a mode, then click where it should go. Text boxes are editable; hover to delete. Click a placed signature to remove it.</p>
+    </div>
+    <div class="card">
+      <h2>Form fields <span id="field-count" class="hint"></span></h2>
+      <div id="fields"><p class="hint">Detected fields will appear here once you open a PDF.</p></div>
+    </div>
+    <div class="card">
+      <h2>Draw your signature</h2>
+      <canvas id="sigpad" width="600" height="260"></canvas>
+      <div class="row" style="margin-top:8px">
+        <button id="sig-clear" class="ghost">Clear</button>
+        <span class="hint">Draw, then use “Click to place signature” on the page.</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Save</h2>
+      <label class="hint" style="display:block;margin-bottom:10px"><input type="checkbox" id="flatten"> Flatten form — lock filled values so they can no longer be edited</label>
+      <button id="download" style="width:100%">Download filled PDF</button>
+      <p class="hint">Your original file is not modified.</p>
+    </div>
+    <div class="card"><h2>Status</h2><div id="log">Ready</div></div>
+  </aside>
+</main>
+<script>
+"use strict";
+const { PDFDocument, StandardFonts, rgb } = PDFLib;
+pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+
+let originalBytes = null, fileName = "filled.pdf";
+let fieldDefs = [];            // {name,type,options,value}
+let annotations = [];          // {id,page,rx,ry,text,size} rx,ry = ratio from top-left
+let signatures = [];           // {id,page,rx,ry,dataUrl,wRatio}
+let pageSizes = [];            // {w,h} in PDF points
+let mode = null;               // 'text' | 'sig' | null
+let seq = 0;
+const $ = id => document.getElementById(id);
+const log = m => { $("log").textContent = m; console.log(m); };
+const isWinAnsi = s => /^[\x00-\xFF]*$/.test(s);
+
+/* ---------- 파일 열기 ---------- */
+$("pick").onclick = () => $("file").click();
+$("file").onchange = e => e.target.files[0] && openFile(e.target.files[0]);
+const drop = $("drop");
+["dragover","dragenter"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) openFile(f); });
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", e => e.preventDefault());
+
+async function openFile(file) {
+  fileName = file.name.replace(/\.pdf$/i, "") + "-filled.pdf";
+  openBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+}
+
+async function openBytes(bytes, label) {
+  originalBytes = bytes; annotations = []; signatures = []; fieldDefs = [];
+  try {
+    await detectFields(bytes);
+    await renderPages(bytes);
+    log(`Opened: ${label}\n${pageSizes.length} page(s) · ${fieldDefs.length} form field(s) detected\nNothing left this browser.`);
+  } catch (err) { log("Could not open file: " + err.message); }
+}
+
+/* ---------- AcroForm 필드 감지 ---------- */
+async function detectFields(bytes) {
+  const doc = await PDFDocument.load(bytes.slice(), { ignoreEncryption: true });
+  const form = doc.getForm();
+  for (const f of form.getFields()) {
+    const name = f.getName(), ctor = f.constructor.name;
+    let type = "unknown", options = [], value = "";
+    try {
+      if (ctor === "PDFTextField") { type = "text"; value = f.getText() || ""; }
+      else if (ctor === "PDFCheckBox") { type = "checkbox"; value = f.isChecked(); }
+      else if (ctor === "PDFRadioGroup") { type = "radio"; options = f.getOptions(); value = f.getSelected() || ""; }
+      else if (ctor === "PDFDropdown") { type = "dropdown"; options = f.getOptions(); value = (f.getSelected() || [])[0] || ""; }
+      else if (ctor === "PDFOptionList") { type = "dropdown"; options = f.getOptions(); value = (f.getSelected() || [])[0] || ""; }
+    } catch (e) { /* 개별 필드 오류는 건너뜀 */ }
+    if (type !== "unknown") fieldDefs.push({ name, type, options, value });
+  }
+  renderFieldPanel();
+}
+
+function renderFieldPanel() {
+  const box = $("fields"); box.innerHTML = "";
+  $("field-count").textContent = fieldDefs.length ? `(${fieldDefs.length})` : "";
+  if (!fieldDefs.length) {
+    box.innerHTML = '<p class="hint">No form fields detected. For scanned or flat forms, use “Click to add text”. (XFA forms are not supported.)</p>';
+    return;
+  }
+  fieldDefs.forEach((d, i) => {
+    const wrap = document.createElement("div"); wrap.className = "field";
+    const lab = document.createElement("label"); lab.textContent = d.name; wrap.appendChild(lab);
+    let input;
+    if (d.type === "text") {
+      input = document.createElement("input"); input.type = "text"; input.value = d.value;
+      input.oninput = () => d.value = input.value;
+    } else if (d.type === "checkbox") {
+      input = document.createElement("input"); input.type = "checkbox"; input.checked = !!d.value;
+      input.onchange = () => d.value = input.checked;
+    } else if (d.type === "radio") {
+      input = document.createElement("div");
+      d.options.forEach(opt => {
+        const l = document.createElement("label"); l.style.display = "inline-block"; l.style.marginRight = "12px"; l.style.color = "inherit";
+        const r = document.createElement("input"); r.type = "radio"; r.name = "f" + i; r.checked = d.value === opt;
+        r.onchange = () => d.value = opt;
+        l.append(r, " " + opt); input.appendChild(l);
+      });
+    } else { // dropdown
+      input = document.createElement("select");
+      input.append(new Option("(none)", ""));
+      d.options.forEach(opt => input.append(new Option(opt, opt)));
+      input.value = d.value;
+      input.onchange = () => d.value = input.value;
+    }
+    wrap.appendChild(input); box.appendChild(wrap);
+  });
+}
+
+/* ---------- 페이지 렌더링 ---------- */
+async function renderPages(bytes) {
+  const pdf = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  const host = $("pages"); host.innerHTML = ""; pageSizes = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const vp1 = page.getViewport({ scale: 1 });
+    pageSizes.push({ w: vp1.width, h: vp1.height });
+    const scale = Math.min(820 / vp1.width, 2);
+    const vp = page.getViewport({ scale });
+    const wrap = document.createElement("div"); wrap.className = "page"; wrap.dataset.page = p - 1;
+    const canvas = document.createElement("canvas");
+    canvas.width = vp.width; canvas.height = vp.height;
+    wrap.appendChild(canvas); host.appendChild(wrap);
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+    wrap.addEventListener("click", onPageClick);
+  }
+  $("drop").style.display = "none";
+}
+
+function onPageClick(e) {
+  if (!mode || e.target.closest(".anno") || e.target.closest(".sigimg")) return;
+  const wrap = e.currentTarget, rect = wrap.getBoundingClientRect();
+  const rx = (e.clientX - rect.left) / rect.width, ry = (e.clientY - rect.top) / rect.height;
+  const page = +wrap.dataset.page;
+  if (mode === "text") addTextAnno(wrap, page, rx, ry);
+  else if (mode === "sig") placeSignature(wrap, page, rx, ry);
+}
+
+function addTextAnno(wrap, page, rx, ry, text = "Type here") {
+  const a = { id: ++seq, page, rx, ry, text, size: 14 };
+  annotations.push(a);
+  const el = document.createElement("div");
+  el.className = "anno"; el.contentEditable = "true"; el.spellcheck = false;
+  el.style.left = (rx * 100) + "%"; el.style.top = (ry * 100) + "%";
+  el.textContent = text;
+  const del = document.createElement("span"); del.className = "del"; del.textContent = "×"; del.contentEditable = "false";
+  del.onclick = ev => { ev.stopPropagation(); annotations = annotations.filter(x => x.id !== a.id); el.remove(); };
+  el.appendChild(del);
+  el.addEventListener("input", () => a.text = el.childNodes[0] ? el.childNodes[0].textContent : "");
+  el.addEventListener("click", ev => ev.stopPropagation());
+  wrap.appendChild(el);
+  el.focus(); document.getSelection().selectAllChildren(el);
+}
+
+/* ---------- 서명 패드 ---------- */
+const pad = $("sigpad"), pctx = pad.getContext("2d");
+pctx.lineWidth = 3; pctx.lineCap = "round"; pctx.strokeStyle = "#111";
+let drawing = false, sigDirty = false;
+function padPos(e) { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]; }
+pad.addEventListener("pointerdown", e => { drawing = true; sigDirty = true; const [x, y] = padPos(e); pctx.beginPath(); pctx.moveTo(x, y); pad.setPointerCapture(e.pointerId); });
+pad.addEventListener("pointermove", e => { if (!drawing) return; const [x, y] = padPos(e); pctx.lineTo(x, y); pctx.stroke(); });
+pad.addEventListener("pointerup", () => drawing = false);
+$("sig-clear").onclick = () => { pctx.clearRect(0, 0, pad.width, pad.height); sigDirty = false; };
+
+function placeSignature(wrap, page, rx, ry) {
+  if (!sigDirty) { log("Draw your signature in the pad first."); return; }
+  const s = { id: ++seq, page, rx, ry, dataUrl: pad.toDataURL("image/png"), wRatio: 0.28 };
+  signatures.push(s);
+  const img = document.createElement("img");
+  img.className = "sigimg"; img.src = s.dataUrl; img.title = "Click to remove";
+  img.style.left = (rx * 100) + "%"; img.style.top = (ry * 100) + "%"; img.style.width = (s.wRatio * 100) + "%";
+  img.onclick = ev => { ev.stopPropagation(); signatures = signatures.filter(x => x.id !== s.id); img.remove(); };
+  wrap.appendChild(img);
+}
+
+/* ---------- 모드 토글 ---------- */
+function setMode(m) {
+  mode = mode === m ? null : m;
+  $("mode-text").classList.toggle("on", mode === "text");
+  $("mode-sig").classList.toggle("on", mode === "sig");
+}
+$("mode-text").onclick = () => setMode("text");
+$("mode-sig").onclick = () => setMode("sig");
+
+/* ---------- 저장 ---------- */
+// 한글 등 비-WinAnsi 텍스트는 시스템 폰트로 캔버스에 그려 이미지로 얹는다 (폰트 임베드 없이 한글 표시 가능)
+function textToPng(text, sizePt) {
+  const scale = 4, c = document.createElement("canvas"), ctx = c.getContext("2d");
+  const font = `${sizePt * scale}px -apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif`;
+  ctx.font = font;
+  c.width = Math.ceil(ctx.measureText(text).width) + 8; c.height = Math.ceil(sizePt * scale * 1.4);
+  ctx.font = font; ctx.fillStyle = "#111"; ctx.textBaseline = "top";
+  ctx.fillText(text, 2, 2);
+  return { dataUrl: c.toDataURL("image/png"), wPt: c.width / scale, hPt: c.height / scale };
+}
+const dataUrlBytes = u => Uint8Array.from(atob(u.split(",")[1]), ch => ch.charCodeAt(0));
+
+$("download").onclick = async () => {
+  if (!originalBytes) { log("Open a PDF first."); return; }
+  try {
+    const doc = await PDFDocument.load(originalBytes.slice(), { ignoreEncryption: true });
+    const form = doc.getForm();
+    const warnings = [], koreanOverlays = [];
+    for (const d of fieldDefs) {
+      try {
+        if (d.type === "text") {
+          const f = form.getTextField(d.name);
+          if (isWinAnsi(d.value)) f.setText(d.value);
+          else { // 한글 값: appearance 폰트 문제 회피 — 값은 비우고 위젯 위치에 이미지로 얹음
+            f.setText("");
+            const w = f.acroField.getWidgets()[0];
+            if (w) koreanOverlays.push({ rect: w.getRectangle(), pageRef: w.P(), text: d.value });
+            warnings.push(`'${d.name}': non-Latin value was placed as an image (field value left empty).`);
+          }
+        } else if (d.type === "checkbox") { const f = form.getCheckBox(d.name); d.value ? f.check() : f.uncheck(); }
+        else if (d.type === "radio") { if (d.value) form.getRadioGroup(d.name).select(d.value); }
+        else if (d.type === "dropdown") { if (d.value) { try { form.getDropdown(d.name).select(d.value); } catch { form.getOptionList(d.name).select(d.value); } } }
+      } catch (e) { warnings.push(`Could not fill '${d.name}': ${e.message}`); }
+    }
+    if ($("flatten").checked && fieldDefs.length) {
+      try { form.flatten(); } catch (e) { warnings.push("Flatten failed, form kept: " + e.message); }
+    }
+    const pages = doc.getPages();
+    // 한글 필드 오버레이
+    for (const o of koreanOverlays) {
+      let idx = pages.findIndex(p => p.ref === o.pageRef); if (idx < 0) idx = 0;
+      const size = Math.min(14, o.rect.height * 0.8);
+      const img = await doc.embedPng(dataUrlBytes(textToPng(o.text, size).dataUrl));
+      pages[idx].drawImage(img, { x: o.rect.x + 2, y: o.rect.y + (o.rect.height - size * 1.2) / 2, width: Math.min(o.rect.width - 4, img.width / 4), height: size * 1.2 });
+    }
+    // 자유 텍스트
+    for (const a of annotations) {
+      const text = (a.text || "").trim(); if (!text) continue;
+      const { w, h } = pageSizes[a.page];
+      const x = a.rx * w, yTop = a.ry * h;
+      if (isWinAnsi(text)) {
+        const font = await doc.embedFont(StandardFonts.Helvetica);
+        pages[a.page].drawText(text, { x, y: h - yTop - a.size, size: a.size, font, color: rgb(0.07, 0.07, 0.07) });
+      } else {
+        const t = textToPng(text, a.size);
+        const img = await doc.embedPng(dataUrlBytes(t.dataUrl));
+        pages[a.page].drawImage(img, { x, y: h - yTop - t.hPt, width: t.wPt, height: t.hPt });
+      }
+    }
+    // 서명
+    for (const s of signatures) {
+      const { w, h } = pageSizes[s.page];
+      const img = await doc.embedPng(dataUrlBytes(s.dataUrl));
+      const width = s.wRatio * w, height = width * img.height / img.width;
+      pages[s.page].drawImage(img, { x: s.rx * w, y: h - s.ry * h - height, width, height });
+    }
+    const out = await doc.save();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([out], { type: "application/pdf" }));
+    a.download = fileName; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    log(`Downloaded: ${fileName} (${(out.length / 1024).toFixed(1)} KB)\nData uploaded: 0 bytes` + (warnings.length ? "\n⚠️ " + warnings.join("\n⚠️ ") : ""));
+  } catch (err) { log("Save failed: " + err.message); }
+};
+
+/* ---------- 샘플 폼 생성 (체험용) ---------- */
+$("sample").onclick = async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595, 842]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  page.drawText("Sample Application Form (local PoC demo)", { x: 50, y: 780, size: 18, font });
+  const form = doc.getForm();
+  const rows = [["name", "Name", 720], ["email", "Email", 680], ["phone", "Phone", 640]];
+  for (const [name, label, y] of rows) {
+    page.drawText(label, { x: 50, y: y + 5, size: 12, font });
+    const tf = form.createTextField(name); tf.addToPage(page, { x: 140, y, width: 300, height: 22 });
+  }
+  page.drawText("Agree to terms", { x: 75, y: 602, size: 12, font });
+  const cb = form.createCheckBox("agree"); cb.addToPage(page, { x: 50, y: 600, width: 16, height: 16 });
+  page.drawText("Plan", { x: 50, y: 562, size: 12, font });
+  const dd = form.createDropdown("plan"); dd.addOptions(["Free", "Pro", "Team"]);
+  dd.addToPage(page, { x: 140, y: 555, width: 160, height: 22 });
+  page.drawText("Signature:", { x: 50, y: 480, size: 12, font });
+  page.drawLine({ start: { x: 140, y: 475 }, end: { x: 400, y: 475 }, thickness: 1 });
+  page.drawText("(Flat area above has no form field - try click-to-add text / signature.)", { x: 50, y: 440, size: 10, font });
+  const bytes = await doc.save();
+  fileName = "sample-filled.pdf";
+  openBytes(bytes, "Sample form");
+};
+</script>
+</body>
+</html>
